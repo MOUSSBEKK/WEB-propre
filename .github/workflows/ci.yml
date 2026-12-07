@@ -119,9 +119,12 @@ jobs:
 
       - name: Construire et publier les images
         run: |
-          OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          # Images rangées sous le nom du dépôt (ghcr.io/proprietaire/depot/service) : chaque dépôt
+          # publie ses propres paquets et n'entre pas en conflit avec ceux d'un autre dépôt.
+          IMAGE=ghcr.io/$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')
           for m in monitor-service supervisor-service philosopher-service; do
             docker build --build-arg MODULE=$m \
-              -t ghcr.io/$OWNER/$m:${GITHUB_SHA} -t ghcr.io/$OWNER/$m:latest .
-            docker push --all-tags ghcr.io/$OWNER/$m
+              --label org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY} \
+              -t $IMAGE/$m:${GITHUB_SHA} -t $IMAGE/$m:latest .
+            docker push --all-tags $IMAGE/$m
           done
