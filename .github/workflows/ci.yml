@@ -2,12 +2,16 @@
 #  1. build-test      : à chaque push et pull request, compile et lance TOUS les tests (unitaires et intégration).
 #  2. e2e-kubernetes  : construit les images, les déploie dans un cluster Kubernetes éphémère (kind),
 #                       puis vérifie de bout en bout que les 5 philosophes mangent sans violation.
-#  3. publish-images  : sur la branche main uniquement, publie les images sur GitHub Container Registry.
+#  3. publish-images  : à la demande (onglet Actions > CI/CD > Run workflow) ou sur un tag v*,
+#                       publie les images sur GitHub Container Registry.
 name: CI/CD
 
 on:
   push:
+    branches: ["**"]
+    tags: ["v*"]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -99,7 +103,7 @@ jobs:
 
   publish-images:
     needs: [build-test, e2e-kubernetes]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
