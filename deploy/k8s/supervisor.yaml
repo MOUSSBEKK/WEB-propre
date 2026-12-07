@@ -1,0 +1,48 @@
+# Le superviseur (parties 2 à 3.2). UNE seule réplique : son verrou est un verrou Java,
+# il ne protégerait pas deux instances (c'est toute la leçon de la partie 3.2).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: supervisor
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: supervisor }
+  template:
+    metadata:
+      labels: { app: supervisor }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8080"
+    spec:
+      containers:
+        - name: supervisor
+          image: philo/supervisor-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - { name: SUPERVISOR_MODE, value: "locked" }
+            - { name: LOGGING_STRUCTURED_FORMAT_CONSOLE, value: "ecs" }
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8080 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: supervisor
+spec:
+  selector: { app: supervisor }
+  ports:
+    - port: 8080
+      targetPort: 8080

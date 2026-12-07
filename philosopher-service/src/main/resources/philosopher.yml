@@ -1,0 +1,78 @@
+# Configuration d'un philosophe.
+# Chaque valeur peut être surchargée :
+#   - en ligne de commande : --philosopher.id=2
+#   - par variable d'environnement : PHILOSOPHER_ID=2 (c'est ce qu'utiliseront Docker et Kubernetes)
+spring:
+  application:
+    name: philosopher-service
+  # Partie 6 : publication Kafka (utilisée seulement si philosopher.events.transport=kafka)
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JsonSerializer
+      acks: all                       # attendre que le broker ait bien écrit le message
+      properties:
+        spring.json.add.type.headers: false
+
+server:
+  port: 8081
+
+philosopher:
+  id: 0
+  count: 5
+  strategy: spoiled          # partie 1 : philosophes "gâtés"
+  think-min-ms: 500
+  think-max-ms: 1500
+  eat-min-ms: 500
+  eat-max-ms: 1500
+  meals: 0                   # 0 = boucle infinie
+  monitor-url: http://localhost:8080
+  # Parties 2, 3.1, 3.2 : superviseur central
+  supervisor-url: http://localhost:8090
+  poll-ms: 50                # attente entre deux interrogations du superviseur
+  pause-between-forks-ms: 0  # > 0 rend l'interblocage de la partie 2 plus probable
+  # Partie 3.3 : protocole par jetons (strategy: token)
+  # URL de chaque philosophe, dans l'ordre des identifiants (soi-même compris)
+  peers: http://localhost:8081,http://localhost:8082,http://localhost:8083,http://localhost:8084,http://localhost:8085
+  token:
+    fork-rule: ring          # ring (Fi, Fi+1) ou random (deux fourchettes quelconques)
+    max-backoff-ms: 2000     # délai maximal entre deux retransmissions
+  # Partie 3.4 : verrous distribués ZooKeeper (strategy: zookeeper)
+  zookeeper:
+    connect: localhost:2181
+    session-timeout-ms: 5000 # au-delà, ZooKeeper considère le philosophe mort et libère ses fourchettes
+  # Partie 5 : Master–Worker (le Master utilise "peers" comme liste de Workers)
+  graph:
+    task-timeout-ms: 10000   # au-delà, la tâche est réattribuée à un autre Worker
+    max-attempts: 5
+  # Partie 4 : injection de pannes (POST /chaos), à n'activer qu'en test ou en démonstration
+  chaos:
+    enabled: false
+  # Partie 6 : transport des événements vers le moniteur
+  events:
+    transport: http          # http (partie 1), kafka (partie 6) ou none
+    topic: philosopher-events
+
+# Partie 6 : supervision (Actuator + Prometheus)
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true    # /actuator/health/liveness et /readiness pour Kubernetes
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+# Documentation de l'API (springdoc) : /v3/api-docs (spécification OpenAPI) et /swagger-ui.html (page de test).
+springdoc:
+  show-actuator: true              # inclure aussi /actuator/health, /actuator/prometheus…
+  swagger-ui:
+    path: /swagger-ui.html
+    try-it-out-enabled: true       # boutons « Execute » ouverts d'emblée
+    display-request-duration: true
+    tags-sorter: alpha

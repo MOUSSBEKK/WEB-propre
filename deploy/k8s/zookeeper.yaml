@@ -1,0 +1,35 @@
+# ZooKeeper pour la stratégie "zookeeper" (partie 3.4). Un seul nœud ici ;
+# en production, un ensemble de 3 (quorum : tolère la panne d'un nœud).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: zookeeper
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: zookeeper }
+  template:
+    metadata:
+      labels: { app: zookeeper }
+    spec:
+      containers:
+        - name: zookeeper
+          image: zookeeper:3.9
+          ports:
+            - containerPort: 2181
+          readinessProbe:
+            tcpSocket: { port: 2181 }
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: zookeeper
+spec:
+  selector: { app: zookeeper }
+  ports:
+    - port: 2181
+      targetPort: 2181

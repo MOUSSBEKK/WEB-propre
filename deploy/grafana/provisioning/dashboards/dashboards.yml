@@ -1,0 +1,8 @@
+# Les tableaux de bord JSON de /var/lib/grafana/dashboards sont chargés automatiquement.
+apiVersion: 1
+providers:
+  - name: philosophes
+    folder: Philosophes
+    type: file
+    options:
+      path: /var/lib/grafana/dashboards

@@ -1,0 +1,142 @@
+# Le système complet en local, avec Docker Compose.
+#
+#   ./mvnw package -DskipTests        # construit les jars
+#   docker compose up -d --build      # construit les images et lance tout
+#   STRATEGY=zookeeper docker compose up -d --force-recreate   # changer de stratégie
+#
+# Tableau de bord : http://localhost:8080   Prometheus : http://localhost:9090   Grafana : http://localhost:3000
+#
+# Dans le réseau Compose, chaque service est joignable par son NOM (DNS) : kafka:9092, monitor:8080…
+name: diner-philosophes
+
+# Bloc commun aux 5 philosophes (ancre YAML réutilisée plus bas).
+x-philosopher: &philosopher
+  image: philo/philosopher-service:latest
+  build:
+    context: .
+    args:
+      MODULE: philosopher-service
+  restart: unless-stopped
+  depends_on:
+    kafka:
+      condition: service_healthy
+    zookeeper:
+      condition: service_started
+    supervisor:
+      condition: service_started
+
+x-philosopher-env: &philosopher-env
+  PHILOSOPHER_COUNT: "5"
+  PHILOSOPHER_STRATEGY: ${STRATEGY:-token}           # token, zookeeper, supervisor, naive, spoiled
+  PHILOSOPHER_PEERS: ""                                # vide : on utilise le modèle ci-dessous
+  PHILOSOPHER_PEER_URL_TEMPLATE: http://philosopher-%d:8080
+  PHILOSOPHER_EVENTS_TRANSPORT: kafka
+  SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+  PHILOSOPHER_SUPERVISOR_URL: http://supervisor:8080
+  PHILOSOPHER_ZOOKEEPER_CONNECT: zookeeper:2181
+  PHILOSOPHER_CHAOS_ENABLED: "true"                    # POST /chaos pour les démonstrations de pannes
+  LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs              # journaux JSON structurés
+
+services:
+  # ---------------------------------------------------------------- infrastructure
+  kafka:
+    image: apache/kafka:4.1.0
+    environment:
+      # Mode KRaft : Kafka gère lui-même son consensus, sans ZooKeeper (depuis Kafka 4.0).
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:9094
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:9094
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+    ports:
+      - "9094:9094"   # accès depuis la machine hôte
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
+
+  zookeeper:
+    image: zookeeper:3.9
+    ports:
+      - "2181:2181"
+
+  # ---------------------------------------------------------------- services du projet
+  monitor:
+    image: philo/monitor-service:latest
+    build:
+      context: .
+      args:
+        MODULE: monitor-service
+    environment:
+      MONITOR_KAFKA_ENABLED: "true"
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+    ports:
+      - "8080:8080"
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: unless-stopped
+
+  supervisor:
+    image: philo/supervisor-service:latest
+    build:
+      context: .
+      args:
+        MODULE: supervisor-service
+    environment:
+      SUPERVISOR_MODE: locked
+      LOGGING_STRUCTURED_FORMAT_CONSOLE: ecs
+    ports:
+      - "8090:8080"
+    restart: unless-stopped
+
+  philosopher-0:
+    <<: *philosopher
+    environment: { <<: *philosopher-env, PHILOSOPHER_ID: "0" }
+    ports: ["8081:8080"]
+  philosopher-1:
+    <<: *philosopher
+    environment: { <<: *philosopher-env, PHILOSOPHER_ID: "1" }
+    ports: ["8082:8080"]
+  philosopher-2:
+    <<: *philosopher
+    environment: { <<: *philosopher-env, PHILOSOPHER_ID: "2" }
+    ports: ["8083:8080"]
+  philosopher-3:
+    <<: *philosopher
+    environment: { <<: *philosopher-env, PHILOSOPHER_ID: "3" }
+    ports: ["8084:8080"]
+  philosopher-4:
+    <<: *philosopher
+    environment: { <<: *philosopher-env, PHILOSOPHER_ID: "4" }
+    ports: ["8085:8080"]
+
+  # ---------------------------------------------------------------- supervision
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    volumes:
+      - ./deploy/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+
+  grafana:
+    image: grafana/grafana:12.1.1
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"        # démonstration locale uniquement
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+    volumes:
+      - ./deploy/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./deploy/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus

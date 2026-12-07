@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<!--
+  Tableau de bord du moniteur.
+  - Thymeleaf injecte côté serveur les réglages (attribut th:text, syntaxe ${...} vue en TP).
+  - Le JavaScript interroge GET /api/state chaque seconde et redessine la page.
+-->
+<html lang="fr" xmlns:th="http://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Moniteur des philosophes</title>
+    <style>
+        :root {
+            --bg: #f6f7f9; --card: #ffffff; --text: #1f2933; --muted: #616e7c; --border: #e4e7eb;
+            --thinking: #3e7cb1; --hungry: #e0a100; --eating: #2f9e44; --stopped: #9aa5b1;
+            --danger: #c92a2a; --fork-free: #9aa5b1; --fork-held: #c92a2a;
+        }
+        * { box-sizing: border-box; }
+        body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+        header { padding: 16px 24px; background: var(--card); border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 8px; }
+        h1 { font-size: 20px; margin: 0; }
+        h2 { font-size: 15px; margin: 0 0 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+        main { padding: 16px 24px; display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+        .card { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; }
+        .kpis { grid-column: 1 / -1; display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+        .kpi { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px 16px; }
+        .kpi .value { font-size: 26px; font-weight: 600; }
+        .kpi .label { font-size: 13px; color: var(--muted); }
+        .alert { grid-column: 1 / -1; background: #fff5f5; border: 1px solid var(--danger); color: var(--danger); border-radius: 10px; padding: 12px 16px; font-weight: 600; display: none; }
+        table { width: 100%; border-collapse: collapse; font-size: 14px; }
+        th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+        th { color: var(--muted); font-weight: 500; }
+        .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; color: #fff; font-size: 12px; font-weight: 600; }
+        .THINKING { background: var(--thinking); } .HUNGRY { background: var(--hungry); }
+        .EATING { background: var(--eating); } .UNKNOWN, .STOPPED { background: var(--stopped); }
+        .DONE { background: var(--thinking); }
+        .blocked { color: var(--danger); font-weight: 600; }
+        ul.anomalies { list-style: none; margin: 0; padding: 0; font-size: 14px; }
+        ul.anomalies li { padding: 6px 0; border-bottom: 1px solid var(--border); }
+        .tag { font-size: 11px; font-weight: 700; color: var(--danger); margin-right: 6px; }
+        .muted { color: var(--muted); font-size: 13px; }
+        svg { width: 100%; max-width: 360px; display: block; margin: 0 auto; }
+    </style>
+</head>
+<body>
+<header>
+    <h1>Dîner des philosophes — moniteur</h1>
+    <span class="muted">Seuil "bloqué" : <span th:text="${longWaitMs}">5000</span> ms · mise à jour : <span id="updated">—</span> · <a href="/swagger-ui.html">API (Swagger)</a></span>
+</header>
+<main>
+    <div class="alert" id="deadlock">Interblocage probable : tous les philosophes ont faim et attendent depuis plus du seuil.</div>
+
+    <section class="kpis">
+        <div class="kpi"><div class="value" id="k-philo">0</div><div class="label">philosophes</div></div>
+        <div class="kpi"><div class="value" id="k-meals">0</div><div class="label">repas au total</div></div>
+        <div class="kpi"><div class="value" id="k-jain">1.00</div><div class="label">indice d'équité de Jain</div></div>
+        <div class="kpi"><div class="value" id="k-conc">0</div><div class="label">max mangeurs simultanés</div></div>
+        <div class="kpi"><div class="value" id="k-anom">0</div><div class="label">anomalies</div></div>
+        <div class="kpi"><div class="value" id="k-events">0</div><div class="label">événements reçus</div></div>
+    </section>
+
+    <section class="card">
+        <h2>La table</h2>
+        <svg id="table" viewBox="0 0 300 300" role="img" aria-label="Philosophes autour de la table"></svg>
+        <p class="muted">Bleu : pense · jaune : a faim · vert : mange · fourchette rouge : utilisée.</p>
+    </section>
+
+    <section class="card">
+        <h2>Philosophes</h2>
+        <table>
+            <thead><tr><th>#</th><th>État</th><th>Repas</th><th>Attente moy.</th><th>Attente max</th><th>Lamport</th><th>Fourchettes</th></tr></thead>
+            <tbody id="philosophers"></tbody>
+        </table>
+    </section>
+
+    <section class="card">
+        <h2>Anomalies</h2>
+        <ul class="anomalies" id="anomalies"><li class="muted">Aucune anomalie.</li></ul>
+    </section>
+
+    <section class="card">
+        <h2>Derniers événements reçus</h2>
+        <table>
+            <thead><tr><th>Reçu</th><th>Philosophe</th><th>Type</th><th>Lamport</th><th>Fourchettes</th></tr></thead>
+            <tbody id="events"></tbody>
+        </table>
+    </section>
+</main>
+
+<script>
+    const $ = id => document.getElementById(id);
+    const esc = s => String(s).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+    const ms = v => v >= 1000 ? (v / 1000).toFixed(1) + ' s' : Math.round(v) + ' ms';
+
+    function drawTable(philosophers) {
+        const n = philosophers.length;
+        const svg = $('table');
+        if (n === 0) { svg.innerHTML = '<text x="150" y="150" text-anchor="middle" fill="#616e7c">En attente…</text>'; return; }
+        const held = new Set();
+        philosophers.filter(p => p.state === 'EATING').forEach(p => p.forks.forEach(f => held.add(f)));
+        const colors = {THINKING: '#3e7cb1', HUNGRY: '#e0a100', EATING: '#2f9e44'};
+        let html = '<circle cx="150" cy="150" r="78" fill="#f1f3f5" stroke="#e4e7eb"/>';
+        // La fourchette i est entre le philosophe i-1 et le philosophe i.
+        for (let i = 0; i < n; i++) {
+            const a = 2 * Math.PI * (i - 0.5) / n - Math.PI / 2;
+            const x1 = 150 + 60 * Math.cos(a), y1 = 150 + 60 * Math.sin(a);
+            const x2 = 150 + 88 * Math.cos(a), y2 = 150 + 88 * Math.sin(a);
+            const c = held.has(i) ? '#c92a2a' : '#9aa5b1';
+            html += `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="5" stroke-linecap="round"/>`;
+        }
+        philosophers.forEach((p, i) => {
+            const a = 2 * Math.PI * i / n - Math.PI / 2;
+            const x = 150 + 115 * Math.cos(a), y = 150 + 115 * Math.sin(a);
+            const c = colors[p.state] || '#9aa5b1';
+            html += `<circle cx="${x}" cy="${y}" r="22" fill="${c}" stroke="${p.blocked ? '#c92a2a' : '#fff'}" stroke-width="3"/>`;
+            html += `<text x="${x}" y="${y - 2}" text-anchor="middle" fill="#fff" font-size="13" font-weight="700">P${p.id}</text>`;
+            html += `<text x="${x}" y="${y + 12}" text-anchor="middle" fill="#fff" font-size="10">${p.meals} repas</text>`;
+        });
+        svg.innerHTML = html;
+    }
+
+    async function refresh() {
+        try {
+            const s = await (await fetch('/api/state')).json();
+            $('k-philo').textContent = s.philosopherCount;
+            $('k-meals').textContent = s.totalMeals;
+            $('k-jain').textContent = s.jainIndex.toFixed(2);
+            $('k-conc').textContent = s.maxConcurrentEaters;
+            $('k-anom').textContent = Object.values(s.anomalyCounts).reduce((a, b) => a + b, 0);
+            $('k-events').textContent = s.totalEvents;
+            $('deadlock').style.display = s.suspectedDeadlock ? 'block' : 'none';
+            $('updated').textContent = new Date(s.generatedAt).toLocaleTimeString('fr-FR');
+
+            drawTable(s.philosophers);
+
+            $('philosophers').innerHTML = s.philosophers.map(p => `<tr>
+                <td>P${p.id}</td>
+                <td><span class="badge ${esc(p.state)}">${esc(p.state)}</span>
+                    ${p.state === 'HUNGRY' ? `<span class="${p.blocked ? 'blocked' : 'muted'}"> ${ms(p.waitingMs)}</span>` : ''}</td>
+                <td>${p.meals}</td><td>${ms(p.avgWaitMs)}</td><td>${ms(p.maxWaitMs)}</td>
+                <td>${p.lastLamport}</td><td>${p.forks.join(', ')}</td></tr>`).join('');
+
+            $('anomalies').innerHTML = s.recentAnomalies.length === 0
+                ? '<li class="muted">Aucune anomalie.</li>'
+                : s.recentAnomalies.map(a => `<li><span class="tag">${esc(a.type)}</span>${esc(a.message)}</li>`).join('');
+
+            $('events').innerHTML = s.recentEvents.map(r => `<tr>
+                <td>#${r.receivedSeq}${r.outOfOrder ? ' <span class="blocked">réordonné</span>' : ''}</td>
+                <td>P${r.event.philosopherId}</td>
+                <td><span class="badge ${esc(r.event.type)}">${esc(r.event.type)}</span></td>
+                <td>${r.event.lamport}</td><td>${r.event.forks.join(', ')}</td></tr>`).join('');
+        } catch (e) {
+            $('updated').textContent = 'moniteur injoignable';
+        }
+    }
+
+    refresh();
+    setInterval(refresh, 1000);
+</script>
+</body>
+</html>

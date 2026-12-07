@@ -1,0 +1,13 @@
+# Déploiement Kubernetes complet :   kubectl apply -k deploy/k8s
+# Images : philo/<service>:latest (construites localement et chargées dans kind par la CI).
+# Pour utiliser les images publiées sur GHCR, surcharger ici avec "images: - name/newName/newTag".
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: philosophes
+resources:
+  - namespace.yaml
+  - kafka.yaml
+  - zookeeper.yaml
+  - monitor.yaml
+  - supervisor.yaml
+  - philosopher.yaml

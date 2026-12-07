@@ -1,0 +1,180 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  POM parent du projet "Dîner des philosophes en microservices".
+
+  Pourquoi un POM parent ?
+  - Toutes les versions (Spring Boot, Resilience4j, Curator…) sont figées à UN seul endroit :
+    les quatre membres compilent exactement la même chose.
+  - Chaque microservice est un module Maven : un seul "mvn verify" construit et teste tout.
+-->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <!-- Hériter de spring-boot-starter-parent apporte la gestion des versions de tout l'écosystème Spring. -->
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>3.5.16</version>
+        <relativePath/>
+    </parent>
+
+    <groupId>fr.philo</groupId>
+    <artifactId>dining-philosophers</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>Dîner des philosophes en microservices</name>
+
+    <modules>
+        <module>common</module>
+        <module>graph-core</module>
+        <module>monitor-service</module>
+        <module>philosopher-service</module>
+        <module>supervisor-service</module>
+        <module>integration-tests</module>
+    </modules>
+
+    <properties>
+        <java.version>21</java.version>
+        <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- Même version que dans le TP5 "Résilience" du cours. -->
+        <resilience4j.version>2.2.0</resilience4j.version>
+        <curator.version>5.9.0</curator.version>
+        <!-- Documentation de l'API : springdoc 2.10.x cible Spring Boot 3.5.x. -->
+        <springdoc.version>2.10.0</springdoc.version>
+    </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <dependency>
+                <groupId>fr.philo</groupId>
+                <artifactId>common</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>fr.philo</groupId>
+                <artifactId>graph-core</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>fr.philo</groupId>
+                <artifactId>monitor-service</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>fr.philo</groupId>
+                <artifactId>philosopher-service</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>fr.philo</groupId>
+                <artifactId>supervisor-service</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <!-- Documentation de l'API : génère la spécification OpenAPI et sert Swagger UI. -->
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+                <version>${springdoc.version}</version>
+            </dependency>
+            <!-- Partie 3.4 : client ZooKeeper de haut niveau (recettes de verrous distribués). -->
+            <dependency>
+                <groupId>org.apache.curator</groupId>
+                <artifactId>curator-recipes</artifactId>
+                <version>${curator.version}</version>
+            </dependency>
+            <!-- Serveur ZooKeeper embarqué pour les tests (TestingServer). -->
+            <dependency>
+                <groupId>org.apache.curator</groupId>
+                <artifactId>curator-test</artifactId>
+                <version>${curator.version}</version>
+            </dependency>
+            <!-- Partie 4 : faux serveur HTTP programmable (lenteurs, pannes, coupures). -->
+            <dependency>
+                <groupId>org.wiremock</groupId>
+                <artifactId>wiremock-standalone</artifactId>
+                <version>3.13.2</version>
+            </dependency>
+            <!-- Resilience4j "cœur" (sans aspects Spring) : Retry et CircuitBreaker programmatiques. -->
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-retry</artifactId>
+                <version>${resilience4j.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.resilience4j</groupId>
+                <artifactId>resilience4j-circuitbreaker</artifactId>
+                <version>${resilience4j.version}</version>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
+
+    <build>
+        <plugins>
+            <!--
+              Partie 4 : couverture de code des tests unitaires (JaCoCo).
+              Rapport HTML de chaque module : <module>/target/site/jacoco/index.html
+            -->
+            <plugin>
+                <groupId>org.jacoco</groupId>
+                <artifactId>jacoco-maven-plugin</artifactId>
+                <version>0.8.16</version>
+                <executions>
+                    <execution>
+                        <goals>
+                            <goal>prepare-agent</goal>
+                        </goals>
+                    </execution>
+                    <execution>
+                        <id>report</id>
+                        <phase>verify</phase>
+                        <goals>
+                            <goal>report</goal>
+                        </goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+        <pluginManagement>
+            <plugins>
+                <!-- Les tests unitaires (*Test) tournent pendant "mvn test". -->
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-surefire-plugin</artifactId>
+                    <configuration>
+                        <trimStackTrace>false</trimStackTrace>
+                    </configuration>
+                </plugin>
+                <!-- Les tests d'intégration (*IT) tournent pendant "mvn verify" (plugin Failsafe). -->
+                <plugin>
+                    <groupId>org.apache.maven.plugins</groupId>
+                    <artifactId>maven-failsafe-plugin</artifactId>
+                    <configuration>
+                        <trimStackTrace>false</trimStackTrace>
+                    </configuration>
+                    <executions>
+                        <execution>
+                            <goals>
+                                <goal>integration-test</goal>
+                                <goal>verify</goal>
+                            </goals>
+                        </execution>
+                    </executions>
+                </plugin>
+                <!--
+                  Le jar exécutable de chaque service reçoit le suffixe "-exec".
+                  Le jar "normal" reste une bibliothèque classique : le module integration-tests
+                  peut ainsi démarrer plusieurs services dans la même JVM de test.
+                -->
+                <plugin>
+                    <groupId>org.springframework.boot</groupId>
+                    <artifactId>spring-boot-maven-plugin</artifactId>
+                    <configuration>
+                        <classifier>exec</classifier>
+                    </configuration>
+                </plugin>
+            </plugins>
+        </pluginManagement>
+    </build>
+</project>

@@ -1,0 +1,52 @@
+# Le moniteur : un Deployment (sans état à conserver entre deux redémarrages, il relit Kafka).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: monitor
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: monitor }
+  template:
+    metadata:
+      labels: { app: monitor }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8080"
+    spec:
+      containers:
+        - name: monitor
+          image: philo/monitor-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            - { name: MONITOR_KAFKA_ENABLED, value: "true" }
+            - { name: SPRING_KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            - { name: LOGGING_STRUCTURED_FORMAT_CONSOLE, value: "ecs" }
+          # Sondes Kubernetes fournies par Spring Boot Actuator :
+          # liveness = "redémarre-moi si je suis bloqué", readiness = "envoie-moi du trafic".
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8080 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: monitor
+spec:
+  type: NodePort
+  selector: { app: monitor }
+  ports:
+    - port: 8080
+      targetPort: 8080
+      nodePort: 30080

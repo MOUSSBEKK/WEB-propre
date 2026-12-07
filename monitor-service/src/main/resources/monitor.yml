@@ -1,0 +1,71 @@
+# Configuration du moniteur.
+spring:
+  application:
+    name: monitor-service
+  # Partie 6 : consommation Kafka (utilisée seulement si monitor.kafka.enabled=true)
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      auto-offset-reset: earliest      # nouveau groupe : relire depuis le début du topic
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      # ErrorHandlingDeserializer : un message illisible est journalisé au lieu de bloquer le consommateur
+      value-deserializer: org.springframework.kafka.support.serializer.ErrorHandlingDeserializer
+      properties:
+        spring.deserializer.value.delegate.class: org.springframework.kafka.support.serializer.JsonDeserializer
+        spring.json.value.default.type: fr.philo.common.PhilosopherEvent
+        spring.json.use.type.headers: false
+        spring.json.trusted.packages: fr.philo.common
+
+server:
+  port: 8080
+
+monitor:
+  long-wait-ms: 5000     # au-delà, un philosophe affamé est signalé "bloqué"
+  history-size: 2000     # événements conservés par philosophe
+  recent-events: 30      # événements affichés sur le tableau de bord
+  kafka:
+    enabled: false       # partie 6 : true pour consommer le topic Kafka
+    topic: philosopher-events
+    group: monitor
+    partitions: 5
+
+# Partie 6 : supervision (Actuator + Prometheus)
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus,metrics
+  endpoint:
+    health:
+      probes:
+        enabled: true    # /actuator/health/liveness et /readiness pour Kubernetes
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+# Documentation de l'API (springdoc) : /v3/api-docs (spécification OpenAPI) et /swagger-ui.html (page de test).
+springdoc:
+  show-actuator: true              # inclure aussi /actuator/health, /actuator/prometheus…
+  swagger-ui:
+    path: /swagger-ui.html
+    try-it-out-enabled: true       # boutons « Execute » ouverts d'emblée
+    display-request-duration: true
+    tags-sorter: alpha
+    # Page centrale : le menu « Select a definition » liste tous les services.
+    # Chaque spécification est lue sur le port de son service, et ses requêtes partent vers ce port.
+    urls-primary-name: "Moniteur — 8080"
+    urls:
+      - name: "Moniteur — 8080"
+        url: /v3/api-docs
+      - name: "Superviseur — 8090"
+        url: http://localhost:8090/v3/api-docs
+      - name: "Philosophe P0 — 8081"
+        url: http://localhost:8081/v3/api-docs
+      - name: "Philosophe P1 — 8082"
+        url: http://localhost:8082/v3/api-docs
+      - name: "Philosophe P2 — 8083"
+        url: http://localhost:8083/v3/api-docs
+      - name: "Philosophe P3 — 8084"
+        url: http://localhost:8084/v3/api-docs
+      - name: "Philosophe P4 — 8085"
+        url: http://localhost:8085/v3/api-docs

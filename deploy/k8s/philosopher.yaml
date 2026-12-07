@@ -1,0 +1,66 @@
+# Les 5 philosophes : un StatefulSet, et non un Deployment, car chaque philosophe a une IDENTITÉ
+# stable : philosopher-0 … philosopher-4. Son numéro de pod devient son identifiant (Pi gère Fi), et
+# le Service "headless" lui donne un nom DNS stable : philosopher-2.philosopher.philosophes.svc…
+apiVersion: v1
+kind: Service
+metadata:
+  name: philosopher
+spec:
+  clusterIP: None          # headless : un enregistrement DNS par pod
+  publishNotReadyAddresses: true
+  selector: { app: philosopher }
+  ports:
+    - port: 8080
+      targetPort: 8080
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: philosopher
+spec:
+  serviceName: philosopher
+  replicas: 5
+  podManagementPolicy: Parallel   # les 5 démarrent ensemble
+  selector:
+    matchLabels: { app: philosopher }
+  template:
+    metadata:
+      labels: { app: philosopher }
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/path: /actuator/prometheus
+        prometheus.io/port: "8080"
+    spec:
+      containers:
+        - name: philosopher
+          image: philo/philosopher-service:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+          env:
+            # Identifiant = numéro du pod dans le StatefulSet (Kubernetes 1.28+).
+            - name: PHILOSOPHER_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['apps.kubernetes.io/pod-index']
+            - { name: PHILOSOPHER_COUNT, value: "5" }
+            - { name: PHILOSOPHER_STRATEGY, value: "token" }
+            - { name: PHILOSOPHER_PEERS, value: "" }
+            - { name: PHILOSOPHER_PEER_URL_TEMPLATE, value: "http://philosopher-%d.philosopher:8080" }
+            - { name: PHILOSOPHER_EVENTS_TRANSPORT, value: "kafka" }
+            - { name: SPRING_KAFKA_BOOTSTRAP_SERVERS, value: "kafka:9092" }
+            - { name: PHILOSOPHER_SUPERVISOR_URL, value: "http://supervisor:8080" }
+            - { name: PHILOSOPHER_ZOOKEEPER_CONNECT, value: "zookeeper:2181" }
+            - { name: PHILOSOPHER_CHAOS_ENABLED, value: "true" }
+            - { name: LOGGING_STRUCTURED_FORMAT_CONSOLE, value: "ecs" }
+          livenessProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8080 }
+            initialDelaySeconds: 30
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /actuator/health/readiness, port: 8080 }
+            initialDelaySeconds: 15
+            periodSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 256Mi }
+            limits: { memory: 512Mi }

@@ -1,0 +1,4 @@
+# Le contexte de construction Docker ne contient QUE les jars exécutables :
+# construction plus rapide, et aucun secret ni fichier inutile dans l'image.
+**
+!*/target/*-exec.jar

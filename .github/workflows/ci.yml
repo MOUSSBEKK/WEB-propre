@@ -1,0 +1,127 @@
+# Chaîne CI/CD.
+#  1. build-test      : à chaque push et pull request, compile et lance TOUS les tests (unitaires et intégration).
+#  2. e2e-kubernetes  : construit les images, les déploie dans un cluster Kubernetes éphémère (kind),
+#                       puis vérifie de bout en bout que les 5 philosophes mangent sans violation.
+#  3. publish-images  : sur la branche main uniquement, publie les images sur GitHub Container Registry.
+name: CI/CD
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Java 21 (Temurin) avec cache Maven
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      - name: Compiler et tester (mvn verify)
+        run: ./mvnw -B verify
+
+      - name: Rapports de tests et de couverture
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapports
+          path: |
+            **/target/surefire-reports/
+            **/target/failsafe-reports/
+            **/target/site/jacoco/
+          if-no-files-found: ignore
+
+      - name: Conserver les jars exécutables pour les étapes suivantes
+        uses: actions/upload-artifact@v4
+        with:
+          name: jars
+          path: "*/target/*-exec.jar"
+
+  e2e-kubernetes:
+    needs: build-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Récupérer les jars
+        uses: actions/download-artifact@v4
+        with:
+          name: jars
+          path: .
+
+      - name: Construire les images Docker
+        run: |
+          for m in monitor-service supervisor-service philosopher-service; do
+            docker build --build-arg MODULE=$m -t philo/$m:latest .
+          done
+
+      - name: Créer un cluster Kubernetes local (kind)
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: philosophes
+
+      - name: Charger les images dans le cluster
+        run: |
+          for m in monitor-service supervisor-service philosopher-service; do
+            kind load docker-image philo/$m:latest --name philosophes
+          done
+
+      - name: Déployer (kubectl apply -k)
+        run: |
+          kubectl apply -k deploy/k8s
+          kubectl -n philosophes rollout status deployment/kafka --timeout=240s
+          kubectl -n philosophes rollout status deployment/monitor --timeout=240s
+          kubectl -n philosophes rollout status statefulset/philosopher --timeout=300s
+
+      - name: Test de fumée de bout en bout
+        run: |
+          kubectl -n philosophes port-forward svc/monitor 8080:8080 &
+          sleep 5
+          ./deploy/smoke-test.sh http://localhost:8080 5 3
+
+      - name: Diagnostic en cas d'échec
+        if: failure()
+        run: |
+          kubectl -n philosophes get pods -o wide
+          kubectl -n philosophes describe pods | tail -100
+          kubectl -n philosophes logs -l app=philosopher --tail=40 --prefix
+          kubectl -n philosophes logs -l app=monitor --tail=40
+
+  publish-images:
+    needs: [build-test, e2e-kubernetes]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Récupérer les jars
+        uses: actions/download-artifact@v4
+        with:
+          name: jars
+          path: .
+
+      - name: Se connecter à GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Construire et publier les images
+        run: |
+          OWNER=$(echo "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')
+          for m in monitor-service supervisor-service philosopher-service; do
+            docker build --build-arg MODULE=$m \
+              -t ghcr.io/$OWNER/$m:${GITHUB_SHA} -t ghcr.io/$OWNER/$m:latest .
+            docker push --all-tags ghcr.io/$OWNER/$m
+          done
