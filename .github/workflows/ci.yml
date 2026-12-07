@@ -85,11 +85,13 @@ jobs:
           kubectl apply -k deploy/k8s
           kubectl -n philosophes rollout status deployment/kafka --timeout=240s
           kubectl -n philosophes rollout status deployment/monitor --timeout=240s
+          kubectl -n philosophes rollout status deployment/supervisor --timeout=240s
           kubectl -n philosophes rollout status statefulset/philosopher --timeout=300s
 
       - name: Test de fumée de bout en bout
         run: |
-          kubectl -n philosophes port-forward svc/monitor 8080:8080 &
+          # Le port-forward s'arrête si le pod redémarre : on le relance en boucle.
+          (while true; do kubectl -n philosophes port-forward svc/monitor 8080:8080; sleep 2; done) &
           sleep 5
           ./deploy/smoke-test.sh http://localhost:8080 5 3
 

@@ -53,6 +53,12 @@ spec:
             - { name: PHILOSOPHER_ZOOKEEPER_CONNECT, value: "zookeeper:2181" }
             - { name: PHILOSOPHER_CHAOS_ENABLED, value: "true" }
             - { name: LOGGING_STRUCTURED_FORMAT_CONSOLE, value: "ecs" }
+          # Démarrage lent de Spring Boot (surtout en CI) : tant que cette sonde n'a pas réussi,
+          # la liveness ne s'applique pas, donc Kubernetes ne tue pas un conteneur encore en train de démarrer.
+          startupProbe:
+            httpGet: { path: /actuator/health/liveness, port: 8080 }
+            periodSeconds: 5
+            failureThreshold: 60
           livenessProbe:
             httpGet: { path: /actuator/health/liveness, port: 8080 }
             initialDelaySeconds: 30
